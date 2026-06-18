@@ -206,6 +206,7 @@ def gather_demonstrations_as_hdf5(directory, out_dir, env_info):
     grp.attrs["env_info"] = env_info
 
     f.close()
+    return num_eps
 
 
 if __name__ == "__main__":
@@ -288,7 +289,12 @@ if __name__ == "__main__":
 
     # wrap the environment with data collection wrapper
     tmp_directory = "/tmp/{}".format(str(time.time()).replace(".", "_"))
-    env = DataCollectionWrapper(env, tmp_directory)
+    demo_stats = {"successful_demos": 0}
+    env = DataCollectionWrapper(
+        env,
+        tmp_directory,
+        status_message_fn=lambda: "Collected successful demos: {}".format(demo_stats["successful_demos"]),
+    )
 
     # initialize device
     if args.device == "keyboard":
@@ -315,4 +321,4 @@ if __name__ == "__main__":
     # collect demonstrations
     while True:
         collect_human_trajectory(env, device, args.arm, args.max_fr)
-        gather_demonstrations_as_hdf5(tmp_directory, new_dir, env_info)
+        demo_stats["successful_demos"] = gather_demonstrations_as_hdf5(tmp_directory, new_dir, env_info)

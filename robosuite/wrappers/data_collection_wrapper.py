@@ -14,7 +14,7 @@ from robosuite.wrappers import Wrapper
 
 
 class DataCollectionWrapper(Wrapper):
-    def __init__(self, env, directory, collect_freq=1, flush_freq=100):
+    def __init__(self, env, directory, collect_freq=1, flush_freq=100, status_message_fn=None):
         """
         Initializes the data collection wrapper.
 
@@ -23,6 +23,8 @@ class DataCollectionWrapper(Wrapper):
             directory (str): Where to store collected data.
             collect_freq (int): How often to save simulation state, in terms of environment steps.
             flush_freq (int): How frequently to dump data to disk, in terms of environment steps.
+            status_message_fn (callable or None): Optional callback that returns a status
+                string to print when a new episode folder is created.
         """
         super().__init__(env)
 
@@ -39,6 +41,7 @@ class DataCollectionWrapper(Wrapper):
 
         # how frequently to dump data to disk, in terms of environment steps
         self.flush_freq = flush_freq
+        self.status_message_fn = status_message_fn
 
         if not os.path.exists(directory):
             print("DataCollectionWrapper: making new directory at {}".format(directory))
@@ -100,6 +103,10 @@ class DataCollectionWrapper(Wrapper):
         self.ep_directory = os.path.join(self.directory, "ep_{}_{}".format(t1, t2))
         assert not os.path.exists(self.ep_directory)
         print("DataCollectionWrapper: making folder at {}".format(self.ep_directory))
+        if self.status_message_fn is not None:
+            status_message = self.status_message_fn()
+            if status_message:
+                print(status_message)
         os.makedirs(self.ep_directory)
 
         # save the model xml
