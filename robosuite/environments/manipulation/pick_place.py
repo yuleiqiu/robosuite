@@ -834,3 +834,220 @@ class PickPlaceCan(PickPlace):
     def __init__(self, **kwargs):
         assert "single_object_mode" not in kwargs and "object_type" not in kwargs, "invalid set of arguments"
         super().__init__(single_object_mode=2, object_type="can", **kwargs)
+
+
+class PickPlaceBreadCan(PickPlace):
+    """
+    Distractor version of the task - place one can into its original bin while bread remains in the scene.
+    """
+
+    def __init__(self, **kwargs):
+        assert "single_object_mode" not in kwargs and "object_type" not in kwargs, "invalid set of arguments"
+        # Preserve canonical PickPlace bin ids so the can target stays aligned with PickPlaceCan.
+        self.canonical_object_bins = {"Bread": 1, "Can": 3}
+        self.target_object = "Can"
+        super().__init__(single_object_mode=0, **kwargs)
+
+    def _construct_objects(self):
+        """
+        Load only the bread distractor and can target as collision objects.
+        """
+        self.objects = [
+            BreadObject(name="Bread"),
+            CanObject(name="Can"),
+        ]
+
+    def _target_bin_center(self, bin_id):
+        """
+        Compute the center of a canonical PickPlace target bin.
+        """
+        bin_x_low = self.bin2_pos[0]
+        bin_y_low = self.bin2_pos[1]
+        if bin_id == 0 or bin_id == 2:
+            bin_x_low -= self.bin_size[0] / 2.0
+        if bin_id < 2:
+            bin_y_low -= self.bin_size[1] / 2.0
+        bin_x_low += self.bin_size[0] / 4.0
+        bin_y_low += self.bin_size[1] / 4.0
+        return np.array([bin_x_low, bin_y_low, self.bin2_pos[2]])
+
+    def _setup_references(self):
+        """
+        Override target placement bookkeeping to keep the canonical PickPlace bin layout.
+        """
+        super()._setup_references()
+        self.target_bin_placements = np.zeros((len(self.obj_names), 3))
+        for bin_id in range(len(self.obj_names)):
+            self.target_bin_placements[bin_id, :] = self._target_bin_center(bin_id)
+
+    def _object_index(self, obj_name):
+        """
+        Return the index of an active collision object by name.
+        """
+        for i, obj in enumerate(self.objects):
+            if obj.name == obj_name:
+                return i
+        raise ValueError(f"Unknown object {obj_name}")
+
+    def _target_object_in_bin(self):
+        """
+        Check whether the can target is currently in its canonical target bin.
+        """
+        target_index = self._object_index(self.target_object)
+        return bool(self.objects_in_bins[target_index])
+
+    def _active_target_objects(self):
+        """
+        Return the can target when it is not yet in its bin.
+        """
+        target_index = self._object_index(self.target_object)
+        if self.objects_in_bins[target_index]:
+            return []
+        return [self.objects[target_index]]
+
+    def reward(self, action=None):
+        """
+        Reward only the can target. Bread is a distractor and never contributes to task reward.
+        """
+        self._check_success()
+        reward = float(self._target_object_in_bin())
+
+        if self.reward_shaping:
+            reward += max(self.staged_rewards())
+        if self.reward_scale is not None:
+            reward *= self.reward_scale
+        return reward
+
+    def staged_rewards(self):
+        """
+        Returns shaped rewards for the can target only. Bread remains a pure distractor.
+        """
+        reach_mult = 0.1
+        grasp_mult = 0.35
+        lift_mult = 0.5
+        hover_mult = 0.7
+
+        active_objs = self._active_target_objects()
+
+        r_reach = 0.0
+        if active_objs:
+            dists = [
+                self._gripper_to_target(
+                    gripper=self.robots[0].gripper,
+                    target=active_obj.root_body,
+                    target_type="body",
+                    return_distance=True,
+                )
+                for active_obj in active_objs
+            ]
+            r_reach = (1 - np.tanh(10.0 * min(dists))) * reach_mult
+
+        r_grasp = (
+            int(
+                self._check_grasp(
+                    gripper=self.robots[0].gripper,
+                    object_geoms=[g for active_obj in active_objs for g in active_obj.contact_geoms],
+                )
+            )
+            * grasp_mult
+        )
+
+        r_lift = 0.0
+        if active_objs and r_grasp > 0.0:
+            z_target = self.bin2_pos[2] + 0.25
+            object_z_locs = self.sim.data.body_xpos[[self.obj_body_id[active_obj.name] for active_obj in active_objs]][
+                :, 2
+            ]
+            z_dists = np.maximum(z_target - object_z_locs, 0.0)
+            r_lift = grasp_mult + (1 - np.tanh(15.0 * min(z_dists))) * (lift_mult - grasp_mult)
+
+        r_hover = 0.0
+        if active_objs:
+            target_bin_ids = [self.canonical_object_bins[active_obj.name] for active_obj in active_objs]
+            object_xy_locs = self.sim.data.body_xpos[[self.obj_body_id[active_obj.name] for active_obj in active_objs]][
+                :, :2
+            ]
+            y_check = (
+                np.abs(object_xy_locs[:, 1] - self.target_bin_placements[target_bin_ids, 1]) < self.bin_size[1] / 4.0
+            )
+            x_check = (
+                np.abs(object_xy_locs[:, 0] - self.target_bin_placements[target_bin_ids, 0]) < self.bin_size[0] / 4.0
+            )
+            objects_above_bins = np.logical_and(x_check, y_check)
+            objects_not_above_bins = np.logical_not(objects_above_bins)
+            dists = np.linalg.norm(self.target_bin_placements[target_bin_ids, :2] - object_xy_locs, axis=1)
+            r_hover_all = np.zeros(len(active_objs))
+            r_hover_all[objects_above_bins] = lift_mult + (1 - np.tanh(10.0 * dists[objects_above_bins])) * (
+                hover_mult - lift_mult
+            )
+            r_hover_all[objects_not_above_bins] = r_lift + (1 - np.tanh(10.0 * dists[objects_not_above_bins])) * (
+                hover_mult - lift_mult
+            )
+            r_hover = np.max(r_hover_all)
+
+        return r_reach, r_grasp, r_lift, r_hover
+
+    def _check_success(self):
+        """
+        Check whether the can target has been placed in its canonical PickPlaceCan bin.
+        """
+        for i, obj in enumerate(self.objects):
+            obj_pos = self.sim.data.body_xpos[self.obj_body_id[obj.name]]
+            dist = min(
+                [
+                    np.linalg.norm(self.sim.data.site_xpos[self.robots[0].eef_site_id[arm]] - obj_pos)
+                    for arm in self.robots[0].arms
+                ]
+            )
+            r_reach = 1 - np.tanh(10.0 * dist)
+            canonical_bin_id = self.canonical_object_bins[obj.name]
+            self.objects_in_bins[i] = int((not self.not_in_bin(obj_pos, canonical_bin_id)) and r_reach < 0.6)
+
+        return self._target_object_in_bin()
+
+
+class PickPlaceBreadCerealCan(PickPlaceBreadCan):
+    """
+    Distractor version of the task - place one can into its original bin while bread and cereal remain in the scene.
+    """
+
+    def __init__(self, **kwargs):
+        assert "single_object_mode" not in kwargs and "object_type" not in kwargs, "invalid set of arguments"
+        # Preserve canonical PickPlace bin ids so the can target stays aligned with PickPlaceCan.
+        self.canonical_object_bins = {"Bread": 1, "Cereal": 2, "Can": 3}
+        self.target_object = "Can"
+        PickPlace.__init__(self, single_object_mode=0, **kwargs)
+
+    def _construct_objects(self):
+        """
+        Load bread and cereal distractors together with the can target as collision objects.
+        """
+        self.objects = [
+            BreadObject(name="Bread"),
+            CerealObject(name="Cereal"),
+            CanObject(name="Can"),
+        ]
+
+
+class PickPlaceBreadCerealMilkCan(PickPlaceBreadCan):
+    """
+    Distractor version of the task - place one can into its original bin while milk, bread, and cereal remain in the scene.
+    """
+
+    def __init__(self, **kwargs):
+        assert "single_object_mode" not in kwargs and "object_type" not in kwargs, "invalid set of arguments"
+        # Preserve canonical PickPlace bin ids so the can target stays aligned with PickPlaceCan.
+        self.canonical_object_bins = {"Milk": 0, "Bread": 1, "Cereal": 2, "Can": 3}
+        self.target_object = "Can"
+        PickPlace.__init__(self, single_object_mode=0, **kwargs)
+
+    def _construct_objects(self):
+        """
+        Load milk, bread, and cereal distractors together with the can target as collision objects.
+        """
+        self.objects = [
+            BreadObject(name="Bread"),
+            CerealObject(name="Cereal"),
+            MilkObject(name="Milk"),
+            CanObject(name="Can"),
+        ]
