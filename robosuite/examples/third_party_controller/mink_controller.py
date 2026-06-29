@@ -9,7 +9,7 @@ import mujoco
 import mujoco.viewer
 import numpy as np
 from mink.configuration import Configuration
-from mink.tasks.exceptions import TargetNotSet
+from mink.exceptions import TargetNotSet
 from mink.tasks.frame_task import FrameTask
 
 import robosuite.utils.transform_utils as T
@@ -146,6 +146,7 @@ class IKSolverMink:
         input_rotation_repr: Literal["quat_wxyz", "axis_angle"] = "axis_angle",
         posture_weights: Dict[str, float] = None,
         solve_freq: float = 20.0,
+        solver: str = "daqp",
         hand_pos_cost: float = 1,
         hand_ori_cost: float = 0.5,
     ):
@@ -178,7 +179,7 @@ class IKSolverMink:
         self._setup_tasks()
         self.set_posture_target(np.zeros(self.robot_model.nq))
 
-        self.solver = "quadprog"
+        self.solver = solver
 
         self.solve_freq = solve_freq
 
@@ -515,6 +516,7 @@ class WholeBodyMinkIK(WholeBody):
             input_ref_frame=self.composite_controller_specific_config.get("ik_input_ref_frame", "world"),
             input_rotation_repr=self.composite_controller_specific_config.get("ik_input_rotation_repr", "axis_angle"),
             solve_freq=self.composite_controller_specific_config.get("ik_solve_freq", 20),
+            solver=self.composite_controller_specific_config.get("ik_solver", "daqp"),
             posture_weights=self.composite_controller_specific_config.get("ik_posture_weights", {}),
             hand_pos_cost=self.composite_controller_specific_config.get("ik_hand_pos_cost", 1.0),
             hand_ori_cost=self.composite_controller_specific_config.get("ik_hand_ori_cost", 0.5),
