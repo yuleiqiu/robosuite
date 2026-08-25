@@ -10,6 +10,12 @@ from robosuite.environments.manipulation.pick_place import (
     PickPlaceBreadCerealCan,
     PickPlaceBreadCerealMilkCan,
 )
+from robosuite.environments.manipulation.pick_place_can_tabletop import (
+    PickPlaceCanTabletop,
+    PickPlaceCanTabletopCereal,
+    PickPlaceCanTabletopMilk,
+    PickPlaceCanTabletopRaisedMilk,
+)
 from robosuite.environments.manipulation.door import Door
 from robosuite.environments.manipulation.wipe import Wipe
 from robosuite.environments.manipulation.tool_hang import ToolHang
