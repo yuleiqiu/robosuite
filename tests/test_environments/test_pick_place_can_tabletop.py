@@ -3,6 +3,13 @@ import itertools
 import numpy as np
 
 import robosuite as suite
+from robosuite.utils import camera_utils as CameraUtils
+from robosuite.environments.manipulation.pick_place_can_tabletop import (
+    BACKVIEW_CAMERA_LOOK_AT,
+    BACKVIEW_CAMERA_NAME,
+    BACKVIEW_CAMERA_POS,
+    BACKVIEW_CAMERA_QUAT_WXYZ,
+)
 
 
 ENV_NAMES = (
@@ -50,6 +57,61 @@ def test_tabletop_environments_are_registered_and_resettable():
             assert [obj.name for obj in env.objects] == ["Can"]
         assert "GoalTray" not in [obj.name for obj in env.objects]
         env.close()
+
+
+def test_tabletop_backview_reuses_reference_position_and_sees_task_corridor():
+    env = make_env("PickPlaceCanTabletopRaisedMilk", seed=9)
+    env.reset()
+    camera_id = env.sim.model.camera_name2id(BACKVIEW_CAMERA_NAME)
+    np.testing.assert_allclose(
+        env.sim.model.cam_pos[camera_id],
+        BACKVIEW_CAMERA_POS,
+        atol=1e-12,
+    )
+    deployed_quat = np.asarray(BACKVIEW_CAMERA_QUAT_WXYZ, dtype=np.float64)
+    deployed_quat /= np.linalg.norm(deployed_quat)
+    np.testing.assert_allclose(
+        env.sim.model.cam_quat[camera_id],
+        deployed_quat,
+        atol=1e-12,
+    )
+    camera_forward = -env.sim.data.cam_xmat[camera_id].reshape(3, 3)[:, 2]
+    expected_forward = (
+        np.asarray(BACKVIEW_CAMERA_LOOK_AT, dtype=np.float64)
+        - np.asarray(BACKVIEW_CAMERA_POS, dtype=np.float64)
+    )
+    expected_forward /= np.linalg.norm(expected_forward)
+    np.testing.assert_allclose(camera_forward, expected_forward, atol=1e-8)
+
+    # This expanded prism contains the randomized start, obstacle, goal, and
+    # expected carried-object / EEF heights. Keep a meaningful image margin so
+    # small task-layout changes do not silently crop the late transport phase.
+    corridor_bounds = np.asarray(
+        list(itertools.product((-0.10, 0.10), (-0.30, 0.30), (0.80, 1.10)))
+    )
+    transform = CameraUtils.get_camera_transform_matrix(
+        env.sim,
+        BACKVIEW_CAMERA_NAME,
+        camera_height=256,
+        camera_width=256,
+    )
+    homogeneous = np.concatenate(
+        [corridor_bounds, np.ones((len(corridor_bounds), 1))], axis=1
+    )
+    projected = homogeneous @ transform.T
+    pixels_xy = projected[:, :2] / projected[:, 2:3]
+    margins = np.minimum.reduce(
+        [
+            pixels_xy[:, 0],
+            255 - pixels_xy[:, 0],
+            pixels_xy[:, 1],
+            255 - pixels_xy[:, 1],
+        ]
+    )
+    assert np.all(projected[:, 2] > 0.0)
+    assert float(margins.min()) > 40.0
+    assert env.sim.model.cam_mode[camera_id] == 0
+    env.close()
 
 
 def test_reset_distribution_and_obstacle_corridor_contract():

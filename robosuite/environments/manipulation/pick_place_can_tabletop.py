@@ -19,6 +19,22 @@ from robosuite.utils.observables import Observable, sensor
 from robosuite.utils.transform_utils import convert_quat
 
 
+BACKVIEW_CAMERA_NAME = "backview"
+# Reuse the fixed Backview position selected by the VLSA-AEGIS SafeLIBERO
+# tabletop scene. Its original quaternion looks almost horizontally across the
+# table and excludes this task's goal tray, so the optical axis is retargeted
+# to the middle of the start-obstacle-goal corridor at carried-object height.
+BACKVIEW_CAMERA_POS = (-0.4, 1.07, 1.25)
+BACKVIEW_REFERENCE_QUAT_WXYZ = (0.0923, 0.0923, -0.70106, -0.70106)
+BACKVIEW_CAMERA_LOOK_AT = (0.0, 0.0, 0.86)
+BACKVIEW_CAMERA_QUAT_WXYZ = (
+    0.14471300924800642,
+    0.10350808271763542,
+    -0.5724830722136197,
+    -0.8003795061065475,
+)
+
+
 class _StaticGoalTray(Bin):
     """A shallow, fixed bin used as the placement goal."""
 
@@ -212,6 +228,11 @@ class PickPlaceCanTabletop(ManipulationEnv):
             table_offset=self.table_offset,
         )
         arena.set_origin((0.0, 0.0, 0.0))
+        arena.set_camera(
+            camera_name=BACKVIEW_CAMERA_NAME,
+            pos=BACKVIEW_CAMERA_POS,
+            quat=BACKVIEW_CAMERA_QUAT_WXYZ,
+        )
 
         self.can = CanObject(name="Can")
         self.goal_tray = _StaticGoalTray(
