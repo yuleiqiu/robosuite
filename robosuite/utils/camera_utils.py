@@ -117,8 +117,10 @@ def get_real_depth_map(sim, depth_map):
     Return:
         depth_map (np.array): depth map that corresponds to actual distances
     """
-    # Make sure that depth values are normalized
-    assert np.all(depth_map >= 0.0) and np.all(depth_map <= 1.0)
+    # Depth values are normalized in [0, 1]. EGL rendering can occasionally
+    # return values a few ulps outside this range at silhouette boundaries;
+    # clip them to the documented interval before conversion.
+    depth_map = np.clip(depth_map, 0.0, 1.0)
     extent = sim.model.stat.extent
     far = sim.model.vis.map.zfar * extent
     near = sim.model.vis.map.znear * extent
