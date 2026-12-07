@@ -8,6 +8,8 @@ import argparse
 import datetime
 import json
 import os
+import re
+import subprocess
 import time
 from glob import glob
 
@@ -20,7 +22,53 @@ from robosuite.controllers.composite.composite_controller import WholeBody
 from robosuite.wrappers import DataCollectionWrapper, VisualizationWrapper
 
 
-def collect_human_trajectory(env, device, arm, max_fr):
+def _primary_screen_geometry():
+    """Return (x, y, width, height) of the primary X screen from xrandr, or None if unavailable."""
+    try:
+        out = subprocess.run(["xrandr", "--current"], capture_output=True, text=True, timeout=2).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    lines = [l for l in out.splitlines() if " connected" in l]
+    for line in sorted(lines, key=lambda l: " primary " not in l):
+        m = re.search(r"(\d+)x(\d+)\+(\d+)\+(\d+)", line)
+        if m:
+            w, h, x, y = map(int, m.groups())
+            return x, y, w, h
+    return None
+
+
+class WristView:
+    """
+    Extra OpenCV window showing an offscreen render of a robot camera (operator aid only).
+    It does not change what is recorded: the demonstration still stores states and actions only.
+    """
+
+    def __init__(self, env, camera_name, size, margin=40):
+        import cv2
+
+        self.cv2 = cv2
+        self.env = env
+        self.camera_name = camera_name
+        self.size = size
+        self.window = "wrist view ({})".format(camera_name)
+        cv2.namedWindow(self.window, cv2.WINDOW_AUTOSIZE)
+        geom = _primary_screen_geometry()
+        if geom is not None:
+            x, y, w, _ = geom
+            # top-right corner of the primary screen, leaving room for window decorations
+            cv2.moveWindow(self.window, x + w - size - margin, y + margin)
+
+    def update(self):
+        img = self.env.sim.render(camera_name=self.camera_name, width=self.size, height=self.size)
+        img = img[::-1]  # MuJoCo offscreen images are vertically flipped
+        self.cv2.imshow(self.window, self.cv2.cvtColor(img, self.cv2.COLOR_RGB2BGR))
+        self.cv2.waitKey(1)
+
+    def close(self):
+        self.cv2.destroyWindow(self.window)
+
+
+def collect_human_trajectory(env, device, arm, max_fr, wrist_view=None):
     """
     Use the device (keyboard or SpaceNav 3D mouse) to collect a demonstration.
     The rollout trajectory is saved to files in npz format.
@@ -31,10 +79,13 @@ def collect_human_trajectory(env, device, arm, max_fr):
         device (Device): to receive controls from the device
         arms (str): which arm to control (eg bimanual) 'right' or 'left'
         max_fr (int): if specified, pause the simulation whenever simulation runs faster than max_fr
+        wrist_view (WristView): if given, refreshed after every rendered frame
     """
 
     env.reset()
     env.render()
+    if wrist_view is not None:
+        wrist_view.update()
 
     task_completion_hold_count = -1  # counter to collect 10 timesteps after reaching goal
     device.start_control()
@@ -92,6 +143,8 @@ def collect_human_trajectory(env, device, arm, max_fr):
 
         env.step(env_action)
         env.render()
+        if wrist_view is not None:
+            wrist_view.update()
 
         # Also break if we complete the task
         if task_completion_hold_count == 0:
@@ -245,6 +298,13 @@ if __name__ == "__main__":
         type=int,
         help="Sleep when simluation runs faster than specified frame rate; 20 fps is real time.",
     )
+    parser.add_argument(
+        "--wrist-view",
+        action="store_true",
+        help="Show an extra window with the wrist camera (top-right of the primary screen); not recorded",
+    )
+    parser.add_argument("--wrist-camera", type=str, default="robot0_eye_in_hand", help="Camera shown by --wrist-view")
+    parser.add_argument("--wrist-view-size", type=int, default=320, help="Side length in pixels of the wrist view")
     args = parser.parse_args()
 
     # Get controller config
@@ -273,7 +333,7 @@ if __name__ == "__main__":
         **config,
         has_renderer=True,
         renderer=args.renderer,
-        has_offscreen_renderer=False,
+        has_offscreen_renderer=args.wrist_view,
         render_camera=args.camera,
         ignore_done=True,
         use_camera_obs=False,
@@ -318,7 +378,9 @@ if __name__ == "__main__":
     new_dir = os.path.join(args.directory, "{}_{}".format(t1, t2))
     os.makedirs(new_dir)
 
+    wrist_view = WristView(env, args.wrist_camera, args.wrist_view_size) if args.wrist_view else None
+
     # collect demonstrations
     while True:
-        collect_human_trajectory(env, device, args.arm, args.max_fr)
+        collect_human_trajectory(env, device, args.arm, args.max_fr, wrist_view)
         demo_stats["successful_demos"] = gather_demonstrations_as_hdf5(tmp_directory, new_dir, env_info)
