@@ -120,6 +120,8 @@ class SpaceMouse(Device):
                         using this device.
         pos_sensitivity (float): Magnitude of input position command scaling
         rot_sensitivity (float): Magnitude of scale input rotation commands scaling
+        gripper_toggle (bool): If True, each left-button press toggles the gripper between closed and open.
+                               If False, the gripper stays closed only while the left button is held.
     """
 
     def __init__(
@@ -129,6 +131,7 @@ class SpaceMouse(Device):
         product_id=macros.SPACEMOUSE_PRODUCT_ID,
         pos_sensitivity=1.0,
         rot_sensitivity=1.0,
+        gripper_toggle=macros.SPACEMOUSE_GRIPPER_TOGGLE,
     ):
         super().__init__(env)
 
@@ -163,9 +166,11 @@ class SpaceMouse(Device):
         self.x, self.y, self.z = 0, 0, 0
         self.roll, self.pitch, self.yaw = 0, 0, 0
 
-        self._display_controls()
+        self.gripper_toggle = gripper_toggle
+        self._display_controls(gripper_toggle)
 
         self.single_click_and_hold = False
+        self._left_button_down = False
 
         self._control = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
         self._reset_state = 0
@@ -184,7 +189,7 @@ class SpaceMouse(Device):
         self.listener.start()
 
     @staticmethod
-    def _display_controls():
+    def _display_controls(gripper_toggle=False):
         """
         Method to pretty print controls.
         """
@@ -196,7 +201,10 @@ class SpaceMouse(Device):
         print("")
         print_command("Control", "Command")
         print_command("Right button", "reset simulation")
-        print_command("Left button (hold)", "close gripper")
+        if gripper_toggle:
+            print_command("Left button (press)", "toggle gripper close / open")
+        else:
+            print_command("Left button (hold)", "close gripper")
         print_command("Move mouse laterally", "move arm horizontally in x-y plane")
         print_command("Move mouse vertically", "move arm vertically")
         print_command("Twist mouse about an axis", "rotate arm about a corresponding axis")
@@ -220,6 +228,7 @@ class SpaceMouse(Device):
         self._control = np.zeros(6)
         # Reset grasp
         self.single_click_and_hold = False
+        self._left_button_down = False
 
     def start_control(self):
         """
@@ -315,11 +324,18 @@ class SpaceMouse(Device):
                         t_click = time.time()
                         elapsed_time = t_click - t_last_click
                         t_last_click = t_click
-                        self.single_click_and_hold = True
+                        if not self.gripper_toggle:
+                            self.single_click_and_hold = True
+                        elif not self._left_button_down:
+                            # toggle once per press, not on repeated reports while held
+                            self.single_click_and_hold = not self.single_click_and_hold
+                        self._left_button_down = True
 
                     # release left button
                     if d[1] == 0:
-                        self.single_click_and_hold = False
+                        self._left_button_down = False
+                        if not self.gripper_toggle:
+                            self.single_click_and_hold = False
 
                     # right button is for reset
                     if d[1] == 2:

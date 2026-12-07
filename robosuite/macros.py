@@ -39,6 +39,8 @@ SPACEMOUSE_VENDOR_ID = 9583
 # Tried in order; the first product ID that opens is used.
 # 50734 = 0xC62E (SpaceMouse Wireless), 50746 = 0xC63A (SpaceMouse Wireless BT)
 SPACEMOUSE_PRODUCT_ID = [50734, 50746]
+# Left button gripper mode: True = each press toggles close/open; False = hold to keep the gripper closed
+SPACEMOUSE_GRIPPER_TOGGLE = True
 
 # If LOGGING LEVEL is set to None, the logger will be turned off
 CONSOLE_LOGGING_LEVEL = "INFO"
