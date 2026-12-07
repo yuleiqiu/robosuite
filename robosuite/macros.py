@@ -36,7 +36,9 @@ MUJOCO_GPU_RENDERING = True
 
 # Spacemouse settings. Used by SpaceMouse class in robosuite/devices/spacemouse.py
 SPACEMOUSE_VENDOR_ID = 9583
-SPACEMOUSE_PRODUCT_ID = 50734
+# Tried in order; the first product ID that opens is used.
+# 50734 = 0xC62E (SpaceMouse Wireless), 50746 = 0xC63A (SpaceMouse Wireless BT)
+SPACEMOUSE_PRODUCT_ID = [50734, 50746]
 
 # If LOGGING LEVEL is set to None, the logger will be turned off
 CONSOLE_LOGGING_LEVEL = "INFO"

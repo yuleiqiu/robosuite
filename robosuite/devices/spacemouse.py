@@ -16,6 +16,7 @@ For Linux support, you can find open-source Linux drivers and SDKs online.
 
 """
 
+import sys
 import threading
 import time
 from collections import namedtuple
@@ -26,7 +27,12 @@ from pynput.keyboard import Controller, Key, Listener
 from robosuite.utils.log_utils import ROBOSUITE_DEFAULT_LOGGER
 
 try:
-    import hid
+    if sys.platform.startswith("linux"):
+        # On Linux, the `hid` module of the hidapi wheel uses the libusb backend, which needs write access to
+        # /dev/bus/usb. The `hidraw` module of the same package has the same API and opens /dev/hidraw*.
+        import hidraw as hid
+    else:
+        import hid
 except ModuleNotFoundError as exc:
     raise ImportError(
         "Unable to load module hid, required to interface with SpaceMouse. "
@@ -128,16 +134,24 @@ class SpaceMouse(Device):
 
         print("Opening SpaceMouse device")
         self.vendor_id = vendor_id
-        self.product_id = product_id
+        # product_id may be a single ID or a list of candidate IDs tried in order
+        product_ids = list(product_id) if isinstance(product_id, (list, tuple)) else [product_id]
         self.device = hid.device()
-        try:
-            self.device.open(self.vendor_id, self.product_id)  # SpaceMouse
-        except OSError as e:
+        self.product_id = None
+        for pid in product_ids:
+            try:
+                self.device.open(self.vendor_id, pid)  # SpaceMouse
+            except OSError:
+                continue
+            self.product_id = pid
+            break
+        if self.product_id is None:
             ROBOSUITE_DEFAULT_LOGGER.warning(
-                "Failed to open SpaceMouse device"
-                "Consider killing other processes that may be using the device such as 3DconnexionHelper (killall 3DconnexionHelper)"
+                "Failed to open SpaceMouse device (vendor id %d, product ids %s). "
+                "Check device permissions, and consider killing other processes that may be using the device "
+                "such as 3DconnexionHelper (killall 3DconnexionHelper)" % (self.vendor_id, product_ids)
             )
-            raise
+            raise OSError("open failed for SpaceMouse product ids %s" % product_ids)
 
         self.pos_sensitivity = pos_sensitivity
         self.rot_sensitivity = rot_sensitivity
